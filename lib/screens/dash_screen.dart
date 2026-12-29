@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import 'package:speed_ometer/components/speed_limit.dart';
 import 'package:speed_ometer/components/speedometer.dart';
 import 'package:speed_ometer/components/tts_form.dart';
 
@@ -117,25 +118,9 @@ class _DashScreenState extends State<DashScreen> {
   /// Highest recorded velocity so far in m/s.
   double? _highestVelocity;
 
-  /// Velocity in m/s to km/hr converter
-  double mpstokmph(double mps) => mps * 18 / 5;
-
-  /// Velocity in m/s to miles per hour converter
-  double mpstomilesph(double mps) => mps * 85 / 38;
-
   /// Relevant velocity in chosen unit
-  double? convertedVelocity(double? velocity) {
-    velocity = velocity ?? _velocity;
-
-    if (widget.unit == 'm/s') {
-      return velocity;
-    } else if (widget.unit == 'km/h') {
-      return mpstokmph(velocity!);
-    } else if (widget.unit == 'miles/h') {
-      return mpstomilesph(velocity!);
-    }
-    return velocity;
-  }
+  double? convertedVelocity(double? velocity) =>
+      speedFromMetersPerSecond(velocity ?? _velocity!, widget.unit);
 
   @override
   void initState() {
@@ -195,12 +180,17 @@ class _DashScreenState extends State<DashScreen> {
         StreamBuilder<Object?>(
           stream: _velocityUpdatedStreamController.stream,
           builder: (context, snapshot) {
-            return Speedometer(
-              gaugeBegin: gaugeBegin,
-              gaugeEnd: gaugeEnd,
-              velocity: convertedVelocity(_velocity),
-              maxVelocity: convertedVelocity(_highestVelocity),
-              velocityUnit: widget.unit,
+            return Column(
+              children: <Widget>[
+                Speedometer(
+                  gaugeBegin: gaugeBegin,
+                  gaugeEnd: gaugeEnd,
+                  velocity: convertedVelocity(_velocity),
+                  maxVelocity: convertedVelocity(_highestVelocity),
+                  velocityUnit: widget.unit,
+                ),
+                SpeedLimit(speed: _velocity!, unit: widget.unit),
+              ],
             );
           },
         ),
