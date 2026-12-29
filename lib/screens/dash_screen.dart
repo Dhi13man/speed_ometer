@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import 'package:speed_ometer/components/speed_limit.dart';
 import 'package:speed_ometer/components/speedometer.dart';
 import 'package:speed_ometer/components/tts_form.dart';
 
@@ -43,7 +44,7 @@ class _DashScreenState extends State<DashScreen> {
         unit = 'meters per second';
         break;
     }
-    return '${convertedVelocity(_velocity)!.toStringAsFixed(2)} $unit';
+    return '${convertedVelocity(_velocity).toStringAsFixed(2)} $unit';
   }
 
   void _startTTS() {
@@ -109,52 +110,32 @@ class _DashScreenState extends State<DashScreen> {
   GeolocatorPlatform locator = GeolocatorPlatform.instance;
 
   /// Stream that emits values when velocity updates
-  late StreamController<double?> _velocityUpdatedStreamController;
+  final _speeds = StreamController<double>.broadcast();
+  late final StreamSubscription<double> _positions;
 
-  /// Current Velocity in m/s
-  double? _velocity;
+  double _velocity = 0;
+  double _highestVelocity = 0;
 
-  /// Highest recorded velocity so far in m/s.
-  double? _highestVelocity;
-
-  /// Velocity in m/s to km/hr converter
-  double mpstokmph(double mps) => mps * 18 / 5;
-
-  /// Velocity in m/s to miles per hour converter
-  double mpstomilesph(double mps) => mps * 85 / 38;
-
-  /// Relevant velocity in chosen unit
-  double? convertedVelocity(double? velocity) {
-    velocity = velocity ?? _velocity;
-
-    if (widget.unit == 'm/s') {
-      return velocity;
-    } else if (widget.unit == 'km/h') {
-      return mpstokmph(velocity!);
-    } else if (widget.unit == 'miles/h') {
-      return mpstomilesph(velocity!);
-    }
-    return velocity;
-  }
+  double convertedVelocity(double velocity) =>
+      speedInUnit(velocity, widget.unit);
 
   @override
   void initState() {
     super.initState();
-    // Speedometer functionality. Updates any time velocity chages.
-    _velocityUpdatedStreamController = StreamController<double?>();
-    locator
+    _positions = locator
         .getPositionStream(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.bestForNavigation,
           ),
         )
-        .listen(
-          (Position position) => _onAccelerate(position.speed),
-        );
-
-    // Set velocities to zero when app opens
-    _velocity = 0;
-    _highestVelocity = 0.0;
+        // Keep fixes in order even when the second GPS reading is slow.
+        .asyncMap((position) async {
+          final current = await locator.getCurrentPosition();
+          return averageSpeed(position.speed, current.speed);
+        })
+        .where((speed) => speed != null)
+        .cast<double>()
+        .listen(_onAccelerate);
 
     // Set up tts
     _ttsService = FlutterTts();
@@ -163,6 +144,7 @@ class _DashScreenState extends State<DashScreen> {
     // Load Saved values (or default values when no saved values)
     SharedPreferences.getInstance().then(
       (SharedPreferences prefs) {
+        if (!mounted) return;
         _sharedPreferences = prefs;
         _isTTSActive = prefs.getBool('isTTSActive') ?? true;
         _isTTSFemale = prefs.getBool('isTTSFemale') ?? true;
@@ -175,42 +157,43 @@ class _DashScreenState extends State<DashScreen> {
 
   /// Callback that runs when velocity updates, which in turn updates stream.
   void _onAccelerate(double speed) {
-    locator.getCurrentPosition().then(
-      (Position updatedPosition) {
-        _velocity = (speed + updatedPosition.speed) / 2;
-        if (_velocity! > _highestVelocity!) _highestVelocity = _velocity;
-        _velocityUpdatedStreamController.add(_velocity);
-      },
-    );
+    _velocity = speed;
+    if (speed > _highestVelocity) _highestVelocity = speed;
+    _speeds.add(speed);
   }
 
   @override
   Widget build(BuildContext context) {
     const double gaugeBegin = 0, gaugeEnd = 200;
 
-    return ListView(
-      scrollDirection: Axis.vertical,
-      children: <Widget>[
-        // StreamBuilder updates Speedometer when new velocity recieved
-        StreamBuilder<Object?>(
-          stream: _velocityUpdatedStreamController.stream,
-          builder: (context, snapshot) {
-            return Speedometer(
-              gaugeBegin: gaugeBegin,
-              gaugeEnd: gaugeEnd,
-              velocity: convertedVelocity(_velocity),
-              maxVelocity: convertedVelocity(_highestVelocity),
-              velocityUnit: widget.unit,
-            );
-          },
-        ),
-        TextToSpeechSettingsForm(
-          isTTSActive: _isTTSActive,
-          isTTSFemale: _isTTSFemale,
-          currentDuration: _ttsDuration,
-          activeSetter: setIsActive,
-          femaleSetter: setIsFemale,
-          durationSetter: setDuration,
+    return Column(
+      children: [
+        SpeedLimitBar(unit: widget.unit, speeds: _speeds.stream),
+        Expanded(
+          child: ListView(
+            children: <Widget>[
+              StreamBuilder<double>(
+                stream: _speeds.stream,
+                builder: (context, snapshot) {
+                  return Speedometer(
+                    gaugeBegin: gaugeBegin,
+                    gaugeEnd: gaugeEnd,
+                    velocity: convertedVelocity(_velocity),
+                    maxVelocity: convertedVelocity(_highestVelocity),
+                    velocityUnit: widget.unit,
+                  );
+                },
+              ),
+              TextToSpeechSettingsForm(
+                isTTSActive: _isTTSActive,
+                isTTSFemale: _isTTSFemale,
+                currentDuration: _ttsDuration,
+                activeSetter: setIsActive,
+                femaleSetter: setIsFemale,
+                durationSetter: setDuration,
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -219,9 +202,10 @@ class _DashScreenState extends State<DashScreen> {
   @override
   void dispose() {
     // Velocity Stream
-    _velocityUpdatedStreamController.close();
+    _positions.cancel();
+    _speeds.close();
     // TTS
-    _ttsCallback!.cancel();
+    _ttsCallback?.cancel();
     _ttsService.stop();
     super.dispose();
   }

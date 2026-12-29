@@ -19,6 +19,11 @@ flutter run
 1. Real time speed detection using GPS, and displaying using a Speedomeeter UI.
 2. Text to speech voice naration of speed, also working in background, with custom frequency.
 3. Voice selection: Ability to choose between Male or Female TTS Voice.
+4. Tap **Speed limit** to enter a positive speed in the selected unit.
+   The warning stays visible while the measured speed is above the limit.
+   At or below the limit it clears, ready for the next crossing. Switching
+   units keeps the same physical limit. Tap the limit and choose **Turn off**
+   to clear it. The limit resets when the dashboard closes.
 
 ### Screenshots
 
